@@ -1094,6 +1094,8 @@ const RT_GROUPS = [
         hint: '发往 Gemini 前自动剔除客户端请求里的 system/developer 消息（例如 WorkBuddy 每轮附带的多万字符系统提示），改由模型通过上面的 MCP 连接器按需获取信息。默认关' },
       { k: 'strip_tool_schemas', label: '过滤客户端 tools 定义', type: 'bool',
         hint: '发往 Gemini 前自动剔除客户端 tools 定义（首轮约十几万字符的工具 schema），让模型改用 MCP 连接器工具。需要先填上面的「连接器名称」，否则保留 tools。默认关' },
+      { k: 'mcp_allowed_dirs', label: 'MCP 允许目录（Gemini Bridge 项目）', type: 'textarea', rows: 4, wide: true,
+        hint: '每行一个 名称=完整路径（或只写路径，名称取目录名；# 开头为注释）。保存时同步写入本机 Gemini Bridge 的 projects.json：列表内的目录会登记/更新（保留原有任务和指令），列表外的项目会被移除；留空=不改动现有登记。运行中的 Gemini Bridge 隧道需重启后才会加载新列表。例：gemin-mcp=C:\gemin-mcp' },
     ],
   },
   {
@@ -1155,6 +1157,8 @@ async function loadRtCfg() {
       ).join('') + '</select>';
     } else if (f.type === 'int') {
       input = `<input type="number" id="rt_${f.k}" value="${v}" min="${f.min}" max="${f.max}">`;
+    } else if (f.type === 'textarea') {
+      input = `<textarea id="rt_${f.k}" rows="${f.rows || 4}" spellcheck="false">${escapeHtml(String(v ?? ''))}</textarea>`;
     } else {
       input = `<input type="text" id="rt_${f.k}" value="${escapeHtml(String(v ?? ''))}">`;
     }

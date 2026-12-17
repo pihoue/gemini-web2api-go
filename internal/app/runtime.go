@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 )
 
@@ -108,6 +109,10 @@ type RuntimeConfig struct {
 	// StripToolSchemas：发往 Gemini 前自动剔除客户端 tools 定义（首轮 prompt 里约十几万
 	// 字符 schema）；需配置 mcp_connector_name，否则不剥。默认 false。见 client_filter.go。
 	StripToolSchemas bool `json:"strip_tool_schemas"`
+	// MCPAllowedDirs：管理面板配置的 Gemini Bridge 允许目录（每行 name=完整路径）。
+	// 保存时写入本机 Gemini Bridge projects.json；留空不改动。隧道需重启后生效。
+	// 见 bridge_projects.go。
+	MCPAllowedDirs string `json:"mcp_allowed_dirs"`
 }
 
 const runtimeConfigKey = "runtime_config"
@@ -159,6 +164,7 @@ func initRuntimeConfig() {
 		MCPConnectorTicketAuto: cfg.MCPConnectorTicketAuto,
 		StripSystemPrompt:      cfg.StripSystemPrompt,
 		StripToolSchemas:       cfg.StripToolSchemas,
+		MCPAllowedDirs:         cfg.MCPAllowedDirs,
 	}
 	replaceRetiredDefault(&base)
 	pruneImageFallbackModels(&base)
@@ -247,6 +253,14 @@ func validateRuntimeConfig(c RuntimeConfig) error {
 func saveRuntimeConfig(next RuntimeConfig) error {
 	if err := validateRuntimeConfig(next); err != nil {
 		return err
+	}
+	// 「MCP 允许目录」只在内容变化时同步到 Gemini Bridge 的 projects.json；校验/写盘
+	// 失败会让整次保存报错，面板能看到原因（不会静默丢配置）。
+	prev := rtCfg()
+	if next.MCPAllowedDirs != prev.MCPAllowedDirs && strings.TrimSpace(next.MCPAllowedDirs) != "" {
+		if err := syncBridgeAllowedDirs(next.MCPAllowedDirs); err != nil {
+			return err
+		}
 	}
 	b, err := json.Marshal(next)
 	if err != nil {

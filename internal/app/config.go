@@ -99,6 +99,10 @@ type Config struct {
 	// prompt 的十几万字符 schema），改用 MCP 连接器工具。需同时配置 mcp_connector_name，
 	// 否则保留 tools。默认 false。见 client_filter.go。
 	StripToolSchemas bool `json:"strip_tool_schemas"`
+	// MCPAllowedDirs 是管理面板里配置的 Gemini Bridge 允许目录（每行 name=路径）。
+	// 保存时同步写入本机 Gemini Bridge 的 projects.json；留空不改动现有登记。
+	// 保存后需重启 Gemini Bridge 隧道才会加载新列表。见 bridge_projects.go。
+	MCPAllowedDirs string `json:"mcp_allowed_dirs"`
 }
 
 var (
