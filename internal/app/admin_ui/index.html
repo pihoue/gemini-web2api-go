@@ -1095,7 +1095,7 @@ const RT_GROUPS = [
       { k: 'strip_tool_schemas', label: '过滤客户端 tools 定义', type: 'bool',
         hint: '发往 Gemini 前自动剔除客户端 tools 定义（首轮约十几万字符的工具 schema），让模型改用 MCP 连接器工具。需要先填上面的「连接器名称」，否则保留 tools。默认关' },
       { k: 'mcp_allowed_dirs', label: 'MCP 允许目录（Gemini Bridge 项目）', type: 'textarea', rows: 4, wide: true,
-        hint: '每行一个 名称=完整路径（或只写路径，名称取目录名；# 开头为注释）。保存时同步写入本机 Gemini Bridge 的 projects.json：列表内的目录会登记/更新（保留原有任务和指令），列表外的项目会被移除；留空=不改动现有登记。运行中的 Gemini Bridge 隧道需重启后才会加载新列表。例：gemin-mcp=C:\gemin-mcp' },
+        hint: '⚠ 保存后需重启 Gemini Bridge 隧道（重新运行 start-mcp-tunnel.cmd）才会生效；新增项的权限策略会立即补上。每行一个 名称=完整路径（或只写路径，名称取目录名；# 开头为注释）。单独一行写 *=* 表示不限制：自动登记所有本地磁盘根目录（C:、D:、F:…）并授权，仍受 Gemini Bridge 自身对 AppData/Program Files/SystemRoot/.ssh 等敏感目录的保护。保存时按列表整体替换 projects.json（列表外项目会被移除，已有项目的任务/指令保留）；留空=不改动现有登记。例：gemin-mcp=C:\\gemin-mcp' },
     ],
   },
   {
@@ -1210,6 +1210,7 @@ async function saveRtCfg() {
       : el.value.trim();
   }
   msg.textContent = t('保存中…'); msg.style.color = 'var(--muted)';
+  const prevAllowedDirs = rtCfgCache ? rtCfgCache.mcp_allowed_dirs : '';
   const res = await fetch('api/config', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -1221,9 +1222,13 @@ async function saveRtCfg() {
     return;
   }
   rtCfgCache = data.config;
-  msg.textContent = t('已保存并生效');
+  if (prevAllowedDirs !== (rtCfgCache.mcp_allowed_dirs || '')) {
+    msg.textContent = t('已保存：MCP 允许目录已写入 Gemini Bridge，重启隧道后生效');
+  } else {
+    msg.textContent = t('已保存并生效');
+  }
   msg.style.color = 'var(--ok)';
-  setTimeout(() => { msg.textContent = ''; }, 3000);
+  setTimeout(() => { msg.textContent = ''; }, 6000);
 }
 
 const ERR_BADGE = {

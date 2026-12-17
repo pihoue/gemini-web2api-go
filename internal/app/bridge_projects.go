@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -49,9 +50,11 @@ func bridgeProjectsPath() string {
 	return ""
 }
 
-// parseBridgeAllowedDirs 解析面板里的多行配置。返回保持输入顺序的 (name, path) 与错误。
-func parseBridgeAllowedDirs(text string) ([]string, []string, error) {
+// parseBridgeAllowedDirs 解析面板里的多行配置。返回保持输入顺序的 (name, path) 与错误；
+// 单独写 `*=*` 表示不限制（自动登记所有本地磁盘根目录）。
+func parseBridgeAllowedDirs(text string) ([]string, []string, bool, error) {
 	var names, paths []string
+	unrestricted := false
 	seen := map[string]bool{}
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	for idx, raw := range lines {
@@ -64,8 +67,12 @@ func parseBridgeAllowedDirs(text string) ([]string, []string, error) {
 			name = strings.TrimSpace(line[:i])
 			path = strings.TrimSpace(line[i+1:])
 		}
+		if name == "*" && path == "*" {
+			unrestricted = true
+			continue
+		}
 		if path == "" {
-			return nil, nil, fmt.Errorf("第 %d 行缺少目录路径", idx+1)
+			return nil, nil, false, fmt.Errorf("第 %d 行缺少目录路径", idx+1)
 		}
 		path = strings.Trim(path, `"`)
 		// 支持 %USERPROFILE% 这类 Windows 环境变量（os.ExpandEnv 的 $VAR 风格也一并支持）
@@ -78,29 +85,51 @@ func parseBridgeAllowedDirs(text string) ([]string, []string, error) {
 			}
 		}
 		if !filepath.IsAbs(path) {
-			return nil, nil, fmt.Errorf("第 %d 行路径必须是完整绝对路径: %s", idx+1, path)
+			return nil, nil, false, fmt.Errorf("第 %d 行路径必须是完整绝对路径: %s", idx+1, path)
 		}
 		path = filepath.Clean(path)
 		st, err := os.Stat(path)
 		if err != nil || !st.IsDir() {
-			return nil, nil, fmt.Errorf("第 %d 行目录不存在或不是目录: %s", idx+1, path)
+			return nil, nil, false, fmt.Errorf("第 %d 行目录不存在或不是目录: %s", idx+1, path)
 		}
 		if name == "" {
 			name = filepath.Base(path)
 			if name == "" || name == "." || name == `\` {
-				return nil, nil, fmt.Errorf("第 %d 行无法从路径推导项目名，请写成 名称=路径", idx+1)
+				return nil, nil, false, fmt.Errorf("第 %d 行无法从路径推导项目名，请写成 名称=路径", idx+1)
 			}
 		}
 		if strings.ContainsAny(name, `/\:*?"<>|`) {
-			return nil, nil, fmt.Errorf("第 %d 行项目名含非法字符: %s", idx+1, name)
+			return nil, nil, false, fmt.Errorf("第 %d 行项目名含非法字符: %s", idx+1, name)
 		}
 		if seen[name] {
-			return nil, nil, fmt.Errorf("项目名重复: %s", name)
+			return nil, nil, false, fmt.Errorf("项目名重复: %s", name)
 		}
 		seen[name] = true
 		names, paths = append(names, name), append(paths, path)
 	}
-	return names, paths, nil
+	return names, paths, unrestricted, nil
+}
+
+// wildcardDriveProjects 把 `*=*`（不限制目录）展开成各本地磁盘根目录的登记项：
+// 每个磁盘一个项目（disk-c、disk-d、disk-f…），根为 X:\，由 Gemini Bridge 的路径归属
+// 规则按文件所在盘选中对应项目；这样不会出现「两个项目根互相包含」导致归属冲突。
+// 注意 Gemini Bridge 自身仍会拒绝 AppData、Program Files、SystemRoot、.ssh 等敏感目录。
+func wildcardDriveProjects() ([]string, []string) {
+	if runtime.GOOS != "windows" {
+		return []string{"root"}, []string{"/"}
+	}
+	var names, paths []string
+	for c := byte('C'); c <= 'Z'; c++ {
+		root := string(c) + ":\\"
+		if st, err := os.Stat(root); err == nil && st.IsDir() {
+			names = append(names, "disk-"+strings.ToLower(string(c)))
+			paths = append(paths, root)
+		}
+	}
+	if len(names) == 0 {
+		names, paths = []string{"root"}, []string{`C:\`}
+	}
+	return names, paths
 }
 
 // syncBridgeAllowedDirs 把面板文本写入 Gemini Bridge 的 projects.json。
@@ -109,9 +138,12 @@ func syncBridgeAllowedDirs(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	names, paths, err := parseBridgeAllowedDirs(text)
+	names, paths, unrestricted, err := parseBridgeAllowedDirs(text)
 	if err != nil {
 		return err
+	}
+	if unrestricted {
+		names, paths = wildcardDriveProjects()
 	}
 	if len(names) == 0 {
 		return fmt.Errorf("允许目录列表为空；留空表示不修改，若要清空请保留至少一个项目")
