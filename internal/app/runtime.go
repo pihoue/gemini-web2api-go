@@ -91,6 +91,16 @@ type RuntimeConfig struct {
 	// ImageFallbackModels：gemini-image 上游回出错话术、重试用完时，按顺序改用这些文本模型
 	// 出图（#134），逗号分隔。只在付费号上换，空 = 不换（默认）。见 image_fallback.go。
 	ImageFallbackModels string `json:"image_fallback_models"`
+	// MCPConnectorName：Gemini 自定义 MCP 连接器的名称（Connected Apps → Custom 里那个）。
+	// 非空时往每次请求的 prompt 开头注入 "@名称"（和可选的「会话编号：…」），让 Gemini 在
+	// 同一轮生成里经 Google 侧调用该 MCP（本机工具走 Cloudflare 隧道暴露），无需客户端
+	// 反复发送上下文。空 = 关（默认）。见 mcp_connector.go。
+	MCPConnectorName string `json:"mcp_connector_name"`
+	// MCPConnectorTicket：连接器要求的会话编号（Gemini Bridge 的 GB-XXXX-XXXX-XXXX）。
+	MCPConnectorTicket string `json:"mcp_connector_ticket"`
+	// MCPConnectorTicketAuto：没手填编号时，自动从本机 Gemini Bridge 数据库读当前连接的
+	// 会话票据。默认 false。
+	MCPConnectorTicketAuto bool `json:"mcp_connector_ticket_auto"`
 }
 
 const runtimeConfigKey = "runtime_config"
@@ -136,6 +146,10 @@ func initRuntimeConfig() {
 		StreamKeepaliveSec:     cfg.StreamKeepaliveSec,
 		StreamIdleTimeoutSec:   cfg.StreamIdleTimeoutSec,
 		ImageFallbackModels:    cfg.ImageFallbackModels,
+
+		MCPConnectorName:       cfg.MCPConnectorName,
+		MCPConnectorTicket:     cfg.MCPConnectorTicket,
+		MCPConnectorTicketAuto: cfg.MCPConnectorTicketAuto,
 	}
 	replaceRetiredDefault(&base)
 	pruneImageFallbackModels(&base)

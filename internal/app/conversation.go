@@ -34,8 +34,9 @@ type convState struct {
 }
 
 const (
-	// convTTL 跟导出 cookie ~2 小时寿命对齐，过期的会话状态没有复用价值。
-	convTTL = 90 * time.Minute
+	// convTTL 会话续接状态保留 48 小时：真正的历史在网页端，本地只存一份轻量映射，
+	// 留长一点重启/隔天回来还能续上。
+	convTTL = 48 * time.Hour
 	convMax = 4000
 )
 
@@ -50,12 +51,20 @@ var (
 func convTake(keys []string) (*convState, int) {
 	convMu.Lock()
 	defer convMu.Unlock()
+	// 消费掉旧前缀后同步落盘（defer LIFO：先写盘、再解锁）
+	removed := false
+	defer func() {
+		if removed {
+			convPersistLocked()
+		}
+	}()
 	for i := len(keys) - 2; i >= 0; i-- {
 		st, ok := convStore[keys[i]]
 		if !ok {
 			continue
 		}
 		delete(convStore, keys[i])
+		removed = true
 		if time.Since(st.updated) > convTTL {
 			continue
 		}
@@ -93,6 +102,7 @@ func convPut(key string, st *convState) {
 			delete(convStore, oldestK)
 		}
 	}
+	convPersistLocked()
 }
 
 // canonicalMessages retains the semantic message structure, including tools.
@@ -281,7 +291,7 @@ func convXSRF(conv *convState, proxyURL string) (string, error) {
 // streamGenerateConv 发一路会话的一轮。turn==0 是首轮（建会话），>0 是续接（只发新消息）。
 // 整条会话绑定 conv.cookie / conv.proxyID，中途不换号不换出口。成功后回填 conv 的
 // cid/rid/rcid/tok26 和 turn+1，供下一轮续接。
-func streamGenerateConv(prompt string, mc ModelConfig, conv *convState,
+func streamGenerateConv(prompt string, mc ModelConfig, conv *convState, pending []pendingUpload,
 	onDelta, onReasoning func(string)) (*StreamResult, error) {
 	p, slotOK, slotErr := acquireSlot(conv.proxyID)
 	if !slotOK {
@@ -306,6 +316,25 @@ func streamGenerateConv(prompt string, mc ModelConfig, conv *convState,
 		}
 	}
 
+	// 本轮新增的附件：用会话绑定的账号 + 出口上传（跟正式请求同一条链路），引用填进
+	// inner[0][3]。附件只支持登录态——匿名传得上去但对话里引用会被上游拒（1100）。
+	var fileRefs []fileRef
+	if len(pending) > 0 {
+		if conv.cookie == "" || !conv.isLogin {
+			return &StreamResult{ProxyID: p.ID, ProxyName: p.Name}, fmt.Errorf("attachment input needs a Google account cookie: add a cookie in the admin panel (Cookie pool)")
+		}
+		refs, uerr := uploadPendingBatch(conv.cookie, conv.authuser, proxyURL, pending)
+		if uerr != nil {
+			return &StreamResult{ProxyID: p.ID, ProxyName: p.Name, AccountID: conv.accountID}, uerr
+		}
+		fileRefs = refs
+		logf("[attachments] 多轮续接上传了 %d 个附件", len(refs))
+	}
+	// GIF 选项：提示词前写明要动图（跟单轮路径一致，真正让上游出动图的是提示词）。
+	if mc.ToolOption == toolOptionGIF {
+		prompt = gifPrompt(prompt)
+	}
+
 	// 登录态每轮要带 at（XSRF）；匿名不要。
 	xsrf := ""
 	if conv.isLogin && conv.cookie != "" {
@@ -317,7 +346,11 @@ func streamGenerateConv(prompt string, mc ModelConfig, conv *convState,
 	}
 
 	inner := make([]interface{}, innerSlots)
-	inner[0] = []interface{}{prompt, 0, nil, nil, nil, nil, 0}
+	if len(fileRefs) > 0 {
+		inner[0] = []interface{}{prompt, 0, nil, buildFileRefsPayload(fileRefs), nil, nil, 0}
+	} else {
+		inner[0] = []interface{}{prompt, 0, nil, nil, nil, nil, 0}
+	}
 	inner[1] = []interface{}{"en"}
 	if conv.turn == 0 {
 		inner[2] = []interface{}{"", "", "", nil, nil, nil, nil, nil, nil, ""}
@@ -354,6 +387,20 @@ func streamGenerateConv(prompt string, mc ModelConfig, conv *convState,
 		tier = accountTier(conv.cookie, conv.sapisid, xsrf, proxyURL, conv.authuser)
 	}
 	applyNoHangSlots(inner, mc.Mode, conv.isLogin, tier, tw)
+	// 内置工具模型（生图/音乐/视频/画布）：inner[49] 是后端工具号，inner[55] 是画幅/选项，
+	// 跟单轮路径完全一致；产物取回见下面 fetchMediaArtifacts。
+	if mc.Tool > 0 {
+		inner[49] = mc.Tool
+		if mc.Tool == toolVideo {
+			aspect := 16
+			if mc.VideoAspect == 17 {
+				aspect = 17
+			}
+			inner[55] = []interface{}{[]interface{}{aspect}}
+		} else if mc.ToolOption > 0 {
+			inner[55] = []interface{}{[]interface{}{mc.ToolOption}}
+		}
+	}
 
 	innerJSON, _ := json.Marshal(inner)
 	outerJSON, _ := json.Marshal([]interface{}{nil, string(innerJSON)})
@@ -413,9 +460,36 @@ func streamGenerateConv(prompt string, mc ModelConfig, conv *convState,
 	}
 
 	t0 := time.Now()
+	// 新协议（web_channel）：跟单轮路径同一个思路，发的是同一份 inner，只换传输层
+	// （WebChannel processSession）。下行帧会被包回老格式的 wrb.fr 行，下面 parseConvIDs /
+	// hasContentFrame / 正文解析全部原样适用。关掉开关即退回老 StreamGenerate 端点。
+	//
+	// 纯文本与 -thinking（扩展思考）走 WebChannel：实测 3.6 Flash thinking 在 WebChannel 下
+	// 正常回报 "4 Hydrogen High"（上游本身很慢，要 2-4 分钟，不是协议问题）。内置工具模型
+	// （生图/音乐/视频/画布）未在 WebChannel 下验证过，继续走老 StreamGenerate；续接状态
+	// （cid/rid/rcid/tok26）两条传输层用的是同一套后端会话，互不影响。
+	useWC := rtCfg().WebChannel && mc.Tool == 0
+	var wcReq wcRequest
+	if useWC {
+		wcReq = wcRequest{
+			Inner: wcInnerWithoutPrompt(inner), Prompt: prompt,
+			HexID: mc.HexID, Mode: mode, Think: tw,
+			Cookie: conv.cookie, SAPISID: conv.sapisid, AuthUser: conv.authuser,
+		}
+		logf("[conv] 走 WebChannel 新接口（turn=%d）", conv.turn)
+	}
 	var lastErr error
 	for attempt := 0; attempt < rtCfg().RetryAttempts; attempt++ {
-		statusCode, raw, ttfb, setCookie, err := doGeminiRequest(endpoint, body, geminiHeaders, proxyURL, lineCB)
+		var statusCode int
+		var raw []byte
+		var ttfb int64
+		var setCookie []string
+		var err error
+		if useWC {
+			statusCode, raw, ttfb, setCookie, err = doWebChannelRequest(wcReq, proxyURL, lineCB)
+		} else {
+			statusCode, raw, ttfb, setCookie, err = doGeminiRequest(endpoint, body, geminiHeaders, proxyURL, lineCB)
+		}
 		if len(setCookie) > 0 && conv.cookie != "" {
 			if merged := mergeSetCookie(conv.cookie, setCookie); merged != conv.cookie {
 				conv.cookie = merged
@@ -428,7 +502,7 @@ func streamGenerateConv(prompt string, mc ModelConfig, conv *convState,
 				UpstreamModel: mde.Reported, TotalMs: time.Since(t0).Milliseconds(),
 				Emitted: tracker.emitted, EmittedReasoning: rtracker.emitted}, err
 		}
-		if err != nil || statusCode != 200 || !hasContentFrame(string(raw)) {
+		if err != nil || statusCode != 200 || (!hasContentFrame(string(raw)) && !videoAccepted(mc.Tool, string(raw)) && !gifAccepted(mc.Tool, string(raw))) {
 			if err == nil && statusCode == 200 {
 				lastErr = fmt.Errorf("续接无内容帧（会话可能已失效，raw %d 字节）", len(raw))
 			} else if err != nil {
@@ -457,6 +531,7 @@ func streamGenerateConv(prompt string, mc ModelConfig, conv *convState,
 		}
 		// 非流式没有 lineCB，在这里补判出错话术。续接状态还没回填，重发仍接在上一轮后面。
 		if hasFailureReply(string(raw)) {
+			logf("[conv] 上游出错话术（tool=%d turn=%d raw %d 字节）", mc.Tool, conv.turn, len(raw))
 			lastErr = errUpstreamFailureReply
 			if tracker.emitted != "" || rtracker.emitted != "" {
 				break
@@ -496,6 +571,36 @@ func streamGenerateConv(prompt string, mc ModelConfig, conv *convState,
 			TTFBMs:           ttfb,
 			TotalMs:          time.Since(t0).Milliseconds(),
 		}
+		// 内置工具模型（生图/音乐/视频）：产物字节不在响应里，要用同一套 cookie / 出口再走
+		// hNvQHb + 下载 host 取回（视频、GIF 是异步任务，fetchMediaArtifacts 内部会轮询）。
+		// 跟单轮路径 gemini.go 的处理一一对应。
+		if (mc.Tool == toolImage && (imageGenStarted(string(raw)) || gifJobQueued(string(raw)))) || mc.Tool == toolMusic || mc.Tool == toolVideo {
+			mime := "image/png"
+			switch mc.Tool {
+			case toolMusic:
+				mime = "audio/mpeg"
+			case toolVideo:
+				mime = "video/mp4"
+			}
+			mcid := conv.cid
+			if mcid == "" {
+				mcid = extractConversationID(string(raw))
+			}
+			var arts []MediaArtifact
+			var mrcid string
+			var aerr error
+			arts, mrcid, aerr = fetchMediaArtifacts(
+				mc.Tool, string(raw), mcid, conv.rid,
+				conv.cookie, conv.sapisid, xsrf, proxyURL, mime, conv.authuser)
+			result.ConvCID, result.ConvRID, result.ConvRCID = mcid, conv.rid, mrcid
+			if aerr != nil {
+				logf("[media] 取回产物失败: %v", aerr)
+				result.MediaErr = aerr
+			} else {
+				result.Artifacts = arts
+				logf("[media] 取回 %d 份产物", len(arts))
+			}
+		}
 		fetchUnrequestedMedia(mc, result, conv.cookie, conv.sapisid, xsrf, proxyURL, conv.authuser)
 		return result, nil
 	}
@@ -506,11 +611,13 @@ func streamGenerateConv(prompt string, mc ModelConfig, conv *convState,
 //   - 命中已知历史前缀 → 发全部新增消息（user 或 tool 结果），历史留服务端。
 //   - 没命中 → 新建会话，首轮发全量拼接的历史（含 tools 指令，把当前上下文交给服务端）。
 //
-// 支持 tools（续接里也解析 ```tool_call``` 围栏）；图片走原单轮路径（callGemini）。
+// 支持 tools（续接里也解析 ```tool_call``` 围栏）、带图/附件（只上传本轮新增消息里的，
+// 引用随本轮消息发出去）和内置工具模型（生图/音乐/视频/画布，工具槽位与产物取回跟单轮路径一致）。
 func callGeminiConv(messages []map[string]interface{}, mc ModelConfig,
 	tools []map[string]interface{}, toolChoice interface{},
 	onDelta, onReasoning func(string), options ...conversationOptions) (string, []ToolCall, *StreamResult, error) {
-	messages = normalizeConversationMessages(messages)
+	rawMessages := messages
+	messages, origin := normalizeConversationMessagesWithOrigin(rawMessages)
 	var opt conversationOptions
 	if len(options) > 0 {
 		opt = options[0]
@@ -528,6 +635,33 @@ func callGeminiConv(messages []map[string]interface{}, mc ModelConfig,
 	} else {
 		prompt = buildPrompt(messages[prefixLen:], nil, nil)
 		logf("[conv] 续接命中 turn=%d，只发 %d 字节（新增 %d 条消息，历史留服务端）", conv.turn, len(prompt), len(messages)-prefixLen)
+	}
+
+	// 配置了 Gemini 自定义 MCP 连接器时，把「@连接器名 + 会话编号」注入本轮 prompt 开头：
+	// 模型会在同一次生成里经 Google 侧调用该 MCP（本地工具），不用客户端重发上下文。
+	// 续接轮也带（每轮都attach一次；实测带提及不影响服务端历史续接）。
+	if p := mcpConnectorPrefix(); p != "" {
+		prompt = p + prompt
+	}
+
+	// 本轮要上传的附件（图片/文件/音频）：只取新增消息里的 —— 续接轮旧消息的附件
+	// 早已在服务端历史里，重复上传既浪费又会把旧图再发一遍。附件段在归一化时已被压成
+	// 纯文本，必须从原始消息里取；用 origin 把归一化前缀下标映射回原始消息下标。
+	attMsgs := rawMessages
+	if !fresh {
+		rawStart := len(rawMessages)
+		if prefixLen < len(origin) {
+			rawStart = origin[prefixLen]
+		}
+		attMsgs = rawMessages[rawStart:]
+	}
+	var pending []pendingUpload
+	if len(listInputAttachments(attMsgs)) > 0 {
+		p, perr := collectImages(attMsgs, "")
+		if perr != nil {
+			return "", nil, &StreamResult{}, perr
+		}
+		pending = p
 	}
 
 	// strict_model 换号只对新会话做：续接的会话绑死在原来的号上，降级了只记冷却、
@@ -568,7 +702,7 @@ func callGeminiConv(messages []map[string]interface{}, mc ModelConfig,
 				}
 			}
 		}
-		res, err = runConversationTurn(prompt, mc, conv, onDelta, onReasoning)
+		res, err = runConversationTurn(prompt, mc, conv, pending, onDelta, onReasoning)
 		// 新会话的号取不到 XSRF（convXSRF 里已记过失败）：排除它，换下一个号。
 		var unusable *convAccountUnusableError
 		if fresh && errors.As(err, &unusable) && unusable.AccountID > 0 {
@@ -585,13 +719,35 @@ func callGeminiConv(messages []map[string]interface{}, mc ModelConfig,
 		return "", nil, res, err
 	}
 	text := extractResponseText(res.Raw)
+	// 内置工具模型的正文整理，跟单轮路径 callGemini 一致：
+	//   canvas 的 HTML 文档内联在响应里；生图/音乐/视频的产物是字节，由 mediaReply 拼成
+	//   base64 markdown。做完这些，回复才是能写进续接历史、下一轮模型也认得的 assistant 正文。
+	if mc.Tool == toolCanvas {
+		doc := extractCanvasDoc(res.Raw)
+		if doc == "" {
+			return "", nil, res, fmt.Errorf("canvas generation failed: no HTML document in response (raw %d bytes)", len(res.Raw))
+		}
+		if text != "" && !strings.Contains(doc, text) {
+			text = text + "\n\n" + doc
+		} else {
+			text = doc
+		}
+	}
+	if mc.Tool == toolImage || mc.Tool == toolMusic || mc.Tool == toolVideo {
+		mtext, merr := mediaReply(mc, text, res)
+		if merr != nil {
+			return "", nil, res, merr
+		}
+		text = mtext
+	}
 	var toolCalls []ToolCall
 	var dropped string
-	if len(tools) > 0 {
+	if len(tools) > 0 && mc.Tool == 0 {
 		text, toolCalls, dropped = parseToolCallsDiag(text)
 	}
 	// 文本模型被上游切去生图 / 音乐（#105）：产物附在正文后面，续接历史也按这份正文记。
-	if len(res.Artifacts) > 0 {
+	// 媒体工具模型已由 mediaReply 追加过产物，这里不再重复。
+	if len(res.Artifacts) > 0 && mc.Tool == 0 {
 		text = appendArtifactMarkdown(text, res.Artifacts)
 	}
 	if text == "" && len(toolCalls) == 0 && dropped != "" {
@@ -601,7 +757,7 @@ func callGeminiConv(messages []map[string]interface{}, mc ModelConfig,
 				"Output ONLY a single valid ```tool_call``` JSON block with properly escaped strings, and no other text.",
 			dropped,
 		)
-		if retryRes, retryErr := runConversationTurn(repairPrompt, mc, conv, nil, nil); retryErr == nil {
+		if retryRes, retryErr := runConversationTurn(repairPrompt, mc, conv, nil, nil, nil); retryErr == nil {
 			retryText := extractResponseText(retryRes.Raw)
 			retryText, retryCalls, retryDropped := parseToolCallsDiag(retryText)
 			if len(retryRes.Artifacts) > 0 {

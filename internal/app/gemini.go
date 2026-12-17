@@ -858,23 +858,7 @@ func streamGenerateOnce(prompt, latest string, mc ModelConfig, pending []pending
 		// 形状逐字取自浏览器抓包：
 		//   [[[路径, 类型, null, mime], "文件名", null×6, [0]], …]
 		// 类型位是 1=图片 / 2=视频 / 3=普通文件 / 4=音频。
-		refs := make([]interface{}, 0, len(files))
-		for _, f := range files {
-			kind := f.Kind
-			if kind == 0 {
-				kind = 3
-			}
-			mime := f.Mime
-			if mime == "" {
-				mime = "text/plain"
-			}
-			refs = append(refs, []interface{}{
-				[]interface{}{f.Ref, kind, nil, mime}, f.Name,
-				nil, nil, nil, nil, nil, nil,
-				[]interface{}{0},
-			})
-		}
-		inner[0] = []interface{}{prompt, 0, nil, refs, nil, nil, 0}
+		inner[0] = []interface{}{prompt, 0, nil, buildFileRefsPayload(files), nil, nil, 0}
 	} else {
 		inner[0] = []interface{}{prompt, 0, nil, nil, nil, nil, 0}
 	}

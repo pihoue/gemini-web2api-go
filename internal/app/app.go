@@ -78,6 +78,7 @@ func Run() {
 
 	// boot DB and load proxy pool
 	getDB()
+	loadConvState()      // 恢复上次落盘的 multi_turn 会话续接状态
 	initRuntimeConfig() // 面板改过的运行时配置盖在启动配置之上
 	loadProxies()
 	seedProxiesFromConfig() // --proxy / 遗留静态代理并进代理池

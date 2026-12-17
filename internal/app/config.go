@@ -80,6 +80,17 @@ type Config struct {
 	// gemini-image 上游出错（出错话术、重试用完）时按顺序改用的文本模型，逗号分隔（#134）。
 	// 空 = 不换（默认）。见 image_fallback.go。
 	ImageFallbackModels string `json:"image_fallback_models"`
+
+	// MCPConnectorName 非空时把 Gemini 自定义 MCP 连接器（Connected Apps → Custom）的
+	// "@连接器名"（外加可选的会话编号）注入 prompt 开头，让模型在单次生成里经 Google 侧
+	// 调用该 MCP（例如 Cloudflare 隧道暴露的本地工具），省去客户端来回发上下文和多次对话。
+	// 实测对 StreamGenerate / WebChannel 两条协议都有效。空 = 关（默认）。见 mcp_connector.go。
+	MCPConnectorName string `json:"mcp_connector_name"`
+	// MCPConnectorTicket 是连接器的会话编号（Gemini Bridge 的 GB-XXXX-XXXX-XXXX）。
+	MCPConnectorTicket string `json:"mcp_connector_ticket"`
+	// MCPConnectorTicketAuto 为真且上面没填编号时，从本机 Gemini Bridge 的 control.sqlite3
+	// 自动读当前连接的会话票据（30 秒缓存）。默认 false。
+	MCPConnectorTicketAuto bool `json:"mcp_connector_ticket_auto"`
 }
 
 var (

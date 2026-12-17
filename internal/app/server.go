@@ -134,6 +134,11 @@ func rejectUnsupported(req map[string]interface{}, messages []map[string]interfa
 
 func callGemini(prompt, latest string, mc ModelConfig, tools []map[string]interface{},
 	images []pendingUpload, onDelta, onReasoning func(string)) (string, []ToolCall, *StreamResult, error) {
+	// 配置了 Gemini 自定义 MCP 连接器时，把「@连接器名 + 会话编号」注入 prompt 开头：
+	// 模型会在这一次生成里经 Google 侧直接调用该 MCP（本地工具），不用客户端来回送上下文。
+	if p := mcpConnectorPrefix(); p != "" {
+		prompt = p + prompt
+	}
 	var emitted atomic.Bool
 	if imageFallbackEligible(mc) {
 		onDelta, onReasoning = noteEmitted(onDelta, &emitted), noteEmitted(onReasoning, &emitted)
@@ -347,7 +352,7 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	var text string
 	var toolCalls []ToolCall
 	var res *StreamResult
-	if rtCfg().MultiTurn && len(images) == 0 && modelCfg.Tool == 0 {
+	if rtCfg().MultiTurn {
 		// 多轮：按历史前缀识别续接，命中就只发新消息、历史留服务端。带 tools 也走这条。
 		text, toolCalls, res, err = callGeminiConv(messages, modelCfg, tools, req["tool_choice"], onDelta, onReasoning, conversationOptions{requestScope: conversationRequestScope(r, getStr(req, "prompt_cache_key"), getStr(req, "user"))})
 	} else {
@@ -657,7 +662,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	var text string
 	var toolCalls []ToolCall
 	var res *StreamResult
-	if rtCfg().MultiTurn && len(images) == 0 && modelCfg.Tool == 0 {
+	if rtCfg().MultiTurn {
 		text, toolCalls, res, err = callGeminiConv(messages, modelCfg, tools, req["tool_choice"], onDelta, nil, conversationOptions{requestScope: conversationRequestScope(r, getStr(req, "prompt_cache_key"), getStr(req, "user"))})
 	} else {
 		text, toolCalls, res, err = callGemini(prompt, latest, modelCfg, tools, images, onDelta, nil)

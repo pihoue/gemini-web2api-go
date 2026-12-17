@@ -19,6 +19,29 @@ const maxConcurrentUploads = 4
 // uploadBytesFn 便于测试替换。
 var uploadBytesFn = uploadBytes
 
+// buildFileRefsPayload 把已上传的附件转成 inner[0][3] 的引用数组。
+// 形状逐字取自浏览器抓包：[[[路径, 类型, null, mime], "文件名", null×6, [0]], …]
+// 类型位是 1=图片 / 2=视频 / 3=普通文件 / 4=音频。单轮与多轮续接共用。
+func buildFileRefsPayload(files []fileRef) []interface{} {
+	refs := make([]interface{}, 0, len(files))
+	for _, f := range files {
+		kind := f.Kind
+		if kind == 0 {
+			kind = 3
+		}
+		mime := f.Mime
+		if mime == "" {
+			mime = "text/plain"
+		}
+		refs = append(refs, []interface{}{
+			[]interface{}{f.Ref, kind, nil, mime}, f.Name,
+			nil, nil, nil, nil, nil, nil,
+			[]interface{}{0},
+		})
+	}
+	return refs
+}
+
 // uploadPendingBatch 并发上传多个附件，受 maxConcurrentUploads 限流并严格保持输入顺序。
 // 任一附件失败时返回按原始顺序的第一个错误。
 func uploadPendingBatch(cookie string, authuser int, proxyURL string, items []pendingUpload) ([]fileRef, error) {

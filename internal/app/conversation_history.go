@@ -92,9 +92,18 @@ func conversationCallMaps(calls []ToolCall) []interface{} {
 // items. Chat replays it as a single message. Normalize both to the same turn,
 // including call identity/arguments rather than just the visible assistant text.
 func normalizeConversationMessages(messages []map[string]interface{}) []map[string]interface{} {
+	norm, _ := normalizeConversationMessagesWithOrigin(messages)
+	return norm
+}
+
+// normalizeConversationMessagesWithOrigin 同 normalizeConversationMessages，额外返回每条归一化
+// 消息对应的原始消息下标（连续 assistant 合并时取第一条的下标）。多轮续接据此在原始消息里
+// 找回「本轮新增消息」携带的图片/附件——归一化后的 content 只剩文本，附件段已丢掉。
+func normalizeConversationMessagesWithOrigin(messages []map[string]interface{}) ([]map[string]interface{}, []int) {
 	var result []map[string]interface{}
+	var origin []int
 	names := map[string]string{}
-	for _, source := range messages {
+	for idx, source := range messages {
 		role := getStr(source, "role")
 		if role == "" {
 			role = "user"
@@ -127,8 +136,9 @@ func normalizeConversationMessages(messages []map[string]interface{}) []map[stri
 			continue
 		}
 		result = append(result, m)
+		origin = append(origin, idx)
 	}
-	return result
+	return result, origin
 }
 
 // Model/tool policy changes require a fresh upstream conversation because the

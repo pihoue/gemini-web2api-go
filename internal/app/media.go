@@ -152,8 +152,10 @@ func fetchMediaArtifacts(tool int, raw, cid, rid, cookie, sapisid, xsrf, proxyUR
 		arts, err := fetchImageArtifacts(raw, cid, cookie, sapisid, xsrf, proxyURL, defaultMime, authuser)
 		return arts, "", err
 	}
-	// 音乐几乎立刻就绪，视频要生成几十秒到几分钟，所以视频轮询给足预算。
-	maxPolls, interval := 6, 2*time.Second
+	// 音乐通常几秒就绪，但上游慢的时候产物链接会晚十几秒才出现在历史里 ——
+	// 实测 12 秒（6×2s）的窗口偶尔等不到 response_data 链，放宽到 40 秒。
+	// 视频要生成几十秒到几分钟，轮询给足预算。
+	maxPolls, interval := 20, 2*time.Second
 	if tool == toolVideo {
 		maxPolls, interval = 45, 8*time.Second // 约 6 分钟
 	}

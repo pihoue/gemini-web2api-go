@@ -1082,6 +1082,17 @@ const RT_GROUPS = [
     ],
   },
   {
+    title: 'MCP 连接器（Gemini 自定义应用 · 单次生成内调用本地工具）',
+    fields: [
+      { k: 'mcp_connector_name', label: '连接器名称', type: 'text', wide: true,
+        hint: 'Gemini 设置 → Connected Apps → Custom 里加的自定义 MCP 应用名（例如 Gemini Bridge）。非空时往每次发往网页端的 prompt 开头注入「@名称」+ 会话编号：实测模型会在同一次生成里经 Google 侧调用这个 MCP（本机工具通过 Cloudflare/Named Tunnel 暴露），不用客户端把大段上下文反复塞进来、也少掉多轮对话，省额度。留空 = 关（默认）' },
+      { k: 'mcp_connector_ticket', label: '会话编号（可选）', type: 'text',
+        hint: 'Gemini Bridge 这类需要会话凭证的 MCP 用的 GB-XXXX-XXXX-XXXX。留空并开启下一项时自动读本机 Gemini Bridge 当前连接的票据' },
+      { k: 'mcp_connector_ticket_auto', label: '自动读取 Gemini Bridge 会话编号', type: 'bool',
+        hint: '从 %LOCALAPPDATA%\\GeminiBridge\\control.sqlite3 读当前连接最近登记的会话票据（30 秒缓存）。只在「连接器名称」非空且没手填编号时生效' },
+    ],
+  },
+  {
     title: '会话与账号',
     fields: [
       { k: 'auto_delete_conversation', label: '自动删网页会话', type: 'bool',
