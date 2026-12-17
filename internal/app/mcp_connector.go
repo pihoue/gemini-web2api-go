@@ -41,6 +41,9 @@ func mcpConnectorPrefix() string {
 		b.WriteString("\n")
 	}
 	b.WriteString("\n")
+	if c.StripSystemPrompt || c.StripToolSchemas {
+		b.WriteString("（客户端系统提示与工具定义已被过滤；需要查看本地目录、读写文件、执行命令或获取项目资料时，请直接调用该连接器的 MCP 工具，不要凭空猜测。）\n\n")
+	}
 	return b.String()
 }
 

@@ -300,6 +300,11 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 可选：自动剔除客户端 system 提示 / tools schema，改让模型用 MCP 连接器取数与操作。
+	filteredMsgs, filteredTools, filteredChoice, _ := applyClientContextFilter(messages, tools, req["tool_choice"])
+	messages, tools = filteredMsgs, filteredTools
+	req["tool_choice"] = filteredChoice
+
 	if err := rejectUnsupported(req, messages); err != nil {
 		writeJSON(w, 400, map[string]interface{}{"error": map[string]string{
 			"message": err.Error(), "type": "invalid_request_error"}})
@@ -547,6 +552,11 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 			tools = append(tools, tm)
 		}
 	}
+
+	// 可选：自动剔除客户端 system 提示 / tools schema，改让模型用 MCP 连接器取数与操作。
+	filteredMsgs, filteredTools, filteredChoice, _ := applyClientContextFilter(messages, tools, req["tool_choice"])
+	messages, tools = filteredMsgs, filteredTools
+	req["tool_choice"] = filteredChoice
 
 	if err := rejectUnsupported(req, messages); err != nil {
 		writeJSON(w, 400, map[string]interface{}{"error": map[string]string{

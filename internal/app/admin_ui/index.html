@@ -1090,6 +1090,10 @@ const RT_GROUPS = [
         hint: 'Gemini Bridge 这类需要会话凭证的 MCP 用的 GB-XXXX-XXXX-XXXX。留空并开启下一项时自动读本机 Gemini Bridge 当前连接的票据' },
       { k: 'mcp_connector_ticket_auto', label: '自动读取 Gemini Bridge 会话编号', type: 'bool',
         hint: '从 %LOCALAPPDATA%\\GeminiBridge\\control.sqlite3 读当前连接最近登记的会话票据（30 秒缓存）。只在「连接器名称」非空且没手填编号时生效' },
+      { k: 'strip_system_prompt', label: '过滤客户端 system 提示', type: 'bool',
+        hint: '发往 Gemini 前自动剔除客户端请求里的 system/developer 消息（例如 WorkBuddy 每轮附带的多万字符系统提示），改由模型通过上面的 MCP 连接器按需获取信息。默认关' },
+      { k: 'strip_tool_schemas', label: '过滤客户端 tools 定义', type: 'bool',
+        hint: '发往 Gemini 前自动剔除客户端 tools 定义（首轮约十几万字符的工具 schema），让模型改用 MCP 连接器工具。需要先填上面的「连接器名称」，否则保留 tools。默认关' },
     ],
   },
   {

@@ -405,6 +405,8 @@ func parseGeminiRequest(w http.ResponseWriter, r *http.Request) (*geminiAPIReque
 		writeGeminiError(w, 400, err.Error())
 		return nil, nil, nil, nil, false
 	}
+	// 可选：自动剔除客户端 system 提示 / tools schema，改让模型用 MCP 连接器取数与操作。
+	messages, tools, toolChoice, _ = applyClientContextFilter(messages, tools, toolChoice)
 	return &req, messages, tools, toolChoice, true
 }
 

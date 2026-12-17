@@ -101,6 +101,13 @@ type RuntimeConfig struct {
 	// MCPConnectorTicketAuto：没手填编号时，自动从本机 Gemini Bridge 数据库读当前连接的
 	// 会话票据。默认 false。
 	MCPConnectorTicketAuto bool `json:"mcp_connector_ticket_auto"`
+	// StripSystemPrompt：发往 Gemini 前自动剔除客户端请求里的 system/developer 消息
+	// （WorkBuddy 每轮带的数万字符客户端系统提示），改由模型通过 MCP 连接器取数。
+	// 默认 false。见 client_filter.go。
+	StripSystemPrompt bool `json:"strip_system_prompt"`
+	// StripToolSchemas：发往 Gemini 前自动剔除客户端 tools 定义（首轮 prompt 里约十几万
+	// 字符 schema）；需配置 mcp_connector_name，否则不剥。默认 false。见 client_filter.go。
+	StripToolSchemas bool `json:"strip_tool_schemas"`
 }
 
 const runtimeConfigKey = "runtime_config"
@@ -150,6 +157,8 @@ func initRuntimeConfig() {
 		MCPConnectorName:       cfg.MCPConnectorName,
 		MCPConnectorTicket:     cfg.MCPConnectorTicket,
 		MCPConnectorTicketAuto: cfg.MCPConnectorTicketAuto,
+		StripSystemPrompt:      cfg.StripSystemPrompt,
+		StripToolSchemas:       cfg.StripToolSchemas,
 	}
 	replaceRetiredDefault(&base)
 	pruneImageFallbackModels(&base)

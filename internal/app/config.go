@@ -91,6 +91,14 @@ type Config struct {
 	// MCPConnectorTicketAuto 为真且上面没填编号时，从本机 Gemini Bridge 的 control.sqlite3
 	// 自动读当前连接的会话票据（30 秒缓存）。默认 false。
 	MCPConnectorTicketAuto bool `json:"mcp_connector_ticket_auto"`
+	// StripSystemPrompt 为真时，发往 Gemini 前自动剔除客户端请求里的 system/developer
+	// 消息（例如 WorkBuddy 每轮都带的数万字符客户端系统提示），让模型通过 MCP 连接器
+	// 按需获取环境/项目信息。默认 false。见 client_filter.go。
+	StripSystemPrompt bool `json:"strip_system_prompt"`
+	// StripToolSchemas 为真时，发往 Gemini 前自动剔除客户端 tools 定义（首轮拼接进
+	// prompt 的十几万字符 schema），改用 MCP 连接器工具。需同时配置 mcp_connector_name，
+	// 否则保留 tools。默认 false。见 client_filter.go。
+	StripToolSchemas bool `json:"strip_tool_schemas"`
 }
 
 var (
