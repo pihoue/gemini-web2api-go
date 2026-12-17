@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // randHex returns n random hex chars. Equivalent to Python's
@@ -304,6 +305,8 @@ type toolFenceGate struct {
 	emit    func(string)
 	buf     string // 还没判定完的尾巴
 	sent    strings.Builder
+	pending string // 已确认不在围栏里、但可能是整体首尾空白的尾巴（要等后文再决定发不发）
+	started bool   // 是否已经发出过第一个非空白字符（整体前导空白要丢掉）
 	inFence bool
 }
 
@@ -319,12 +322,31 @@ func (g *toolFenceGate) Sent() string {
 	return g.sent.String()
 }
 
+// send 发出一段确定不在围栏里的文本。解析侧对最终正文做了 strings.TrimSpace：
+// 流式侧这里也把整体前导空白丢掉、整体尾部空白压住等后文，保证客户端拼出来的
+// 文本跟存进续接历史的正文逐字节一致 —— 否则带一轮前导/尾部空白的回复会让客户端
+// 下一轮回传的 assistant content 哈希对不上，续接永远 miss 重开会话。
 func (g *toolFenceGate) send(s string) {
 	if s == "" {
 		return
 	}
-	g.sent.WriteString(s)
-	g.emit(s)
+	g.pending += s
+	if !g.started {
+		g.pending = strings.TrimLeftFunc(g.pending, unicode.IsSpace)
+		if g.pending == "" {
+			return
+		}
+		g.started = true
+	}
+	// 只发到最后一个非空白字符为止；后面的空白先压着（后面若再来非空白，它就是正文
+	// 内部的空白，届时随下一段一起原样发出去；到结尾都没来，就是整体尾部空白，丢掉）。
+	core := strings.TrimRightFunc(g.pending, unicode.IsSpace)
+	if core == "" {
+		return
+	}
+	g.pending = g.pending[len(core):]
+	g.sent.WriteString(core)
+	g.emit(core)
 }
 
 // Push 吃进一段增量文本，把确定不在围栏里的部分立刻发出去。

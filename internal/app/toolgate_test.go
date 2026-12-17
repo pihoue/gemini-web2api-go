@@ -69,7 +69,7 @@ func TestToolFenceGate(t *testing.T) {
 			// （见 TestToolFenceGateBrokenFenceTail）
 			"围栏里 JSON 写坏了",
 			"a\n```tool_call\n{\"name\": f}\n```\nb",
-			"a\n",
+			"a",
 		},
 	}
 
@@ -106,9 +106,10 @@ func TestToolFenceGateMatchesParse(t *testing.T) {
 	if len(calls) != 1 || calls[0].Function.Name != "get_weather" {
 		t.Fatalf("工具调用没解析出来: %+v", calls)
 	}
-	// 流式发出的可能比最终文本多首尾空白（parseToolCalls 收尾会 TrimSpace）。
-	if strings.TrimSpace(streamed) != final {
-		t.Errorf("流式发出 %q，最终文本 %q", strings.TrimSpace(streamed), final)
+	// 流式发出的必须和 parseToolCalls 的最终文本逐字节一致：续接历史按最终文本记，
+	// 客户端下一轮回传的是流式收到的文本，差一个首尾空白哈希就对不上。
+	if streamed != final {
+		t.Errorf("流式发出 %q，最终文本 %q", streamed, final)
 	}
 }
 
@@ -145,7 +146,7 @@ func TestToolCallWithFencedArgs(t *testing.T) {
 func TestToolFenceGateUnclosed(t *testing.T) {
 	full := "开始了。\n```tool_call\n{\"name\": \"f\""
 	streamed := feed(t, chars(full))
-	if streamed != "开始了。\n" {
+	if streamed != "开始了。" {
 		t.Fatalf("扣住的部分不对: %q", streamed)
 	}
 	final, calls, why := parseToolCallsDiag(full)
@@ -200,8 +201,25 @@ func TestToolCallFencedArgsNeedsRepair(t *testing.T) {
 		if strings.Contains(streamed, "mermaid") {
 			t.Errorf("流式漏出了参数: %q", streamed)
 		}
-		if got := strings.TrimSpace(streamed + remainingOf(final, streamed)); got != final {
+		if got := streamed + remainingOf(final, streamed); got != final {
 			t.Errorf("流式 + 收尾 = %q，最终文本 %q", got, final)
+		}
+	}
+}
+
+// 回复带前导/尾部空白时，流式发出去的内容也必须和 parseToolCalls 的正文一致 ——
+// 否则客户端下一轮原样回传 assistant content 时哈希对不上，续接会退化成新会话。
+func TestToolFenceGateTrimsOuterWhitespace(t *testing.T) {
+	cases := []struct{ full, want string }{
+		{"\n\n你好。\n\n", "你好。"},
+		{"```tool_call\n{\"name\": \"f\"}\n```\n", ""},
+		{"  \n先说一句。\n\n```tool_call\n{\"name\": \"f\"}\n```\n\n后文。  \n", "先说一句。\n\n\n\n后文。"},
+	}
+	for _, c := range cases {
+		streamed := feed(t, chars(c.full))
+		final, _ := parseToolCalls(c.full)
+		if streamed != final || streamed != c.want {
+			t.Errorf("流式 %q，解析 %q，期望 %q", streamed, final, c.want)
 		}
 	}
 }
