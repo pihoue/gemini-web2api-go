@@ -119,6 +119,12 @@ type ModelConfig struct {
 	// Cont, when set, sends this request as the next turn of an existing Gemini
 	// conversation (used for video extension: "reply to the video").
 	Cont *ConvRef
+	// ForceTemporaryChat 强制本次请求走网页端「临时对话」(inner[45]=1)：不进账号
+	// 会话列表。给客户端自动生成标题这类辅助请求用，绕开 multi_turn 下临时对话被禁用。
+	ForceTemporaryChat bool
+	// AuxTitle 标记这是客户端自动生成标题的辅助请求：不注入 MCP 连接器前缀，也不走
+	// 多轮续接（始终单轮 + 临时对话），避免在 Gemini 网页端多出一条和主对话一样的会话。
+	AuxTitle bool
 }
 
 // wireMode 返回实际发出去的 mode（inner[79] / 模型 header 下标 14）：匿名且配了 AnonMode 时用它。
@@ -303,7 +309,10 @@ func temporaryChatEligible() bool {
 // 音乐同样失败）。生图不受影响，链接在生成响应里。不留会话改由取回后的自动删会话兜底。
 // 动图（gemini-gif）走的是视频那条链路，成品也只在 hNvQHb 里，一样排除。
 func temporaryChatFor(mc ModelConfig) bool {
-	return temporaryChatEligible() && mc.Tool != toolVideo && mc.Tool != toolMusic && mc.ToolOption != toolOptionGIF
+	if mc.Tool == toolVideo || mc.Tool == toolMusic || mc.ToolOption == toolOptionGIF {
+		return false
+	}
+	return mc.ForceTemporaryChat || temporaryChatEligible()
 }
 
 // toolOptionGIF 是生图工具（14）的「GIF」格式选项（otAQ7b 选项组 247：65=图片、64=GIF）。
@@ -495,7 +504,7 @@ var (
 	trailingBareURLRe  = regexp.MustCompile(`https?://[^\s)\]>` + "`" + `"'<]+$`)
 	// 帧尾半截的引用标记（[ / [cite / [cite: 1 …）：下一帧补全后会被 stripCiteMarkers 删掉，
 	// 先发出去就跟已发正文对不上前缀了。
-	trailingCiteRe     = regexp.MustCompile(`\[(?:c(?:i(?:t(?:e(?:_[a-z]*|:[^\]\n]*)?)?)?)?)?$`)
+	trailingCiteRe = regexp.MustCompile(`\[(?:c(?:i(?:t(?:e(?:_[a-z]*|:[^\]\n]*)?)?)?)?)?$`)
 )
 
 // trimUnstableTrailingLink 去掉帧尾还没稳定的 URL / Markdown 自动链接片段（来自 #111）。

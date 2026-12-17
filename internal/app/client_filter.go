@@ -26,7 +26,11 @@ type clientFilterStats struct {
 func applyClientContextFilter(messages []map[string]interface{}, tools []map[string]interface{}, toolChoice interface{}) ([]map[string]interface{}, []map[string]interface{}, interface{}, clientFilterStats) {
 	c := rtCfg()
 	var st clientFilterStats
-	if c.StripSystemPrompt {
+	// 客户端自动生成标题的小请求靠 system 里的指令（Generate a concise, sentence-case title…）
+	// 才会输出标题；把它剥掉模型会当成普通对话回答，还会在网页端多出一条一样的会话。
+	// 这类辅助请求保留 system 指令。
+	keepSystem := isAuxiliaryTitleRequest(messages)
+	if c.StripSystemPrompt && !keepSystem {
 		out := make([]map[string]interface{}, 0, len(messages))
 		for _, m := range messages {
 			role := getStr(m, "role")
@@ -59,4 +63,22 @@ func applyClientContextFilter(messages []map[string]interface{}, tools []map[str
 			st.SystemCount, st.SystemChars, st.ToolCount, st.ToolSchemaBytes, len(messages), len(tools))
 	}
 	return messages, tools, toolChoice, st
+}
+
+// isAuxiliaryTitleRequest 识别客户端自动生成会话标题的辅助请求（WorkBuddy 等会在对话
+// 开始/更新标题时发一条 instructions 含 "Generate a concise, sentence-case title" 的小请求）。
+// 这类请求不是用户对话：不能剥掉它的标题指令，也不能让它和主对话共用续接/落进网页会话列表。
+func isAuxiliaryTitleRequest(messages []map[string]interface{}) bool {
+	for _, m := range messages {
+		role := getStr(m, "role")
+		if role != "system" && role != "developer" {
+			continue
+		}
+		s := strings.ToLower(contentToString(m["content"]))
+		if strings.Contains(s, "sentence-case title") || strings.Contains(s, "concise title") ||
+			(strings.Contains(s, "title") && strings.Contains(s, "3-7 words") && strings.Contains(s, "<session>")) {
+			return true
+		}
+	}
+	return false
 }

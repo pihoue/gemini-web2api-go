@@ -136,8 +136,10 @@ func callGemini(prompt, latest string, mc ModelConfig, tools []map[string]interf
 	images []pendingUpload, onDelta, onReasoning func(string)) (string, []ToolCall, *StreamResult, error) {
 	// 配置了 Gemini 自定义 MCP 连接器时，把「@连接器名 + 会话编号」注入 prompt 开头：
 	// 模型会在这一次生成里经 Google 侧直接调用该 MCP（本地工具），不用客户端来回送上下文。
-	if p := mcpConnectorPrefix(); p != "" {
-		prompt = p + prompt
+	if !mc.AuxTitle {
+		if p := mcpConnectorPrefix(); p != "" {
+			prompt = p + prompt
+		}
 	}
 	var emitted atomic.Bool
 	if imageFallbackEligible(mc) {
@@ -300,6 +302,13 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 客户端自动生成标题的辅助请求：保留其指令、走单轮临时对话，避免它在网页端
+	// 生成第二条和主对话一样的会话（不再走 multi_turn 续接）。
+	auxTitle := isAuxiliaryTitleRequest(messages)
+	if auxTitle {
+		modelCfg.ForceTemporaryChat, modelCfg.AuxTitle = true, true
+	}
+
 	// 可选：自动剔除客户端 system 提示 / tools schema，改让模型用 MCP 连接器取数与操作。
 	filteredMsgs, filteredTools, filteredChoice, _ := applyClientContextFilter(messages, tools, req["tool_choice"])
 	messages, tools = filteredMsgs, filteredTools
@@ -357,7 +366,7 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	var text string
 	var toolCalls []ToolCall
 	var res *StreamResult
-	if rtCfg().MultiTurn {
+	if rtCfg().MultiTurn && !auxTitle {
 		// 多轮：按历史前缀识别续接，命中就只发新消息、历史留服务端。带 tools 也走这条。
 		scope, scopeDetail := conversationRequestScopeDetail(r, getStr(req, "prompt_cache_key"), getStr(req, "user"))
 		text, toolCalls, res, err = callGeminiConv(messages, modelCfg, tools, req["tool_choice"], onDelta, onReasoning, conversationOptions{requestScope: scope, requestScopeDetail: scopeDetail})
@@ -553,6 +562,13 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 客户端自动生成标题的辅助请求：保留其指令、走单轮临时对话，避免它在网页端
+	// 生成第二条和主对话一样的会话（不再走 multi_turn 续接）。
+	auxTitle := isAuxiliaryTitleRequest(messages)
+	if auxTitle {
+		modelCfg.ForceTemporaryChat, modelCfg.AuxTitle = true, true
+	}
+
 	// 可选：自动剔除客户端 system 提示 / tools schema，改让模型用 MCP 连接器取数与操作。
 	filteredMsgs, filteredTools, filteredChoice, _ := applyClientContextFilter(messages, tools, req["tool_choice"])
 	messages, tools = filteredMsgs, filteredTools
@@ -673,7 +689,7 @@ func handleResponses(w http.ResponseWriter, r *http.Request) {
 	var text string
 	var toolCalls []ToolCall
 	var res *StreamResult
-	if rtCfg().MultiTurn {
+	if rtCfg().MultiTurn && !auxTitle {
 		scope, scopeDetail := conversationRequestScopeDetail(r, getStr(req, "prompt_cache_key"), getStr(req, "user"))
 		text, toolCalls, res, err = callGeminiConv(messages, modelCfg, tools, req["tool_choice"], onDelta, nil, conversationOptions{requestScope: scope, requestScopeDetail: scopeDetail})
 	} else {
