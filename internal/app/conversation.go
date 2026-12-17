@@ -625,6 +625,9 @@ func callGeminiConv(messages []map[string]interface{}, mc ModelConfig,
 	scope := convScopeKey(mc, tools, toolChoice, opt.requestScope)
 	conv, prefixLen := convTake(convPrefixKeys(messages, scope, opt.normalizeToolIDs))
 	fresh := conv == nil
+	if fresh {
+		convDebugMiss(messages, scope, opt, mc, tools, toolChoice)
+	}
 
 	var prompt string
 	if fresh {
@@ -786,9 +789,12 @@ func callGeminiConv(messages []map[string]interface{}, mc ModelConfig,
 	}
 	// Save the exact logical assistant turn, including tool calls. Only the new
 	// head is published; tool-only replies must remain distinguishable.
-	keys := convPrefixKeys(conversationMessagesWithReply(messages, text, toolCalls), scope, opt.normalizeToolIDs)
+	withReply := conversationMessagesWithReply(messages, text, toolCalls)
+	keys := convPrefixKeys(withReply, scope, opt.normalizeToolIDs)
 	if len(keys) > 0 {
-		convPut(keys[len(keys)-1], conv)
+		key := keys[len(keys)-1]
+		convPut(key, conv)
+		convDebugRecord(key, scope, opt, mc, tools, toolChoice, withReply)
 	}
 	return text, toolCalls, res, nil
 }

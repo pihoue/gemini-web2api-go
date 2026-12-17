@@ -11,14 +11,22 @@ import (
 )
 
 type conversationOptions struct {
-	requestScope     string
-	normalizeToolIDs bool // Gemini permits clients to omit call/result IDs.
+	requestScope       string
+	requestScopeDetail string // 仅用于未命中续接时的诊断日志（不含明文凭据）
+	normalizeToolIDs   bool   // Gemini permits clients to omit call/result IDs.
 }
 
 // conversationRequestScope separates local continuation state. prompt_cache_key
 // is a client-supplied conversation namespace, not a Google prompt-cache control.
 // Only a digest of credentials and caller identifiers is retained in memory.
 func conversationRequestScope(r *http.Request, promptCacheKey, user string) string {
+	scope, _ := conversationRequestScopeDetail(r, promptCacheKey, user)
+	return scope
+}
+
+// conversationRequestScopeDetail 同 conversationRequestScope，另外返回一份不含明文
+// 凭据的字段描述，供续接未命中时打印「是路径/凭据/prompt_cache_key/user 哪项变了」。
+func conversationRequestScopeDetail(r *http.Request, promptCacheKey, user string) (string, string) {
 	credential := ""
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		credential = strings.TrimSpace(h[7:])
@@ -33,7 +41,12 @@ func conversationRequestScope(r *http.Request, promptCacheKey, user string) stri
 		path = strings.TrimSuffix(path, action)
 	}
 	b, _ := json.Marshal([]string{path, credential, promptCacheKey, user})
-	return hashStr(string(b))
+	credTag := "none"
+	if credential != "" {
+		credTag = hashStr(credential)[:8]
+	}
+	detail := fmt.Sprintf("path=%s cred=%s prompt_cache_key=%q user=%q", path, credTag, promptCacheKey, user)
+	return hashStr(string(b)), detail
 }
 
 // Decode numbers without float64 rounding: distinct large integer arguments
@@ -141,21 +154,27 @@ func normalizeConversationMessagesWithOrigin(messages []map[string]interface{}) 
 	return result, origin
 }
 
-// Model/tool policy changes require a fresh upstream conversation because the
-// retained history contains the original tool instructions and model state.
-func convScopeKey(mc ModelConfig, tools []map[string]interface{}, choice interface{}, requestScope string) string {
+type convScopeFields struct {
+	Version              int
+	Caller, Model        string
+	Mode, Thinking, Tool int
+	Account              int64
+	Tools                []map[string]interface{}
+	ToolMode, ForcedTool string
+}
+
+func buildConvScopeFields(mc ModelConfig, tools []map[string]interface{}, choice interface{}, requestScope string) convScopeFields {
 	if len(tools) == 0 {
 		tools = nil
 	}
 	mode, forced := parseToolChoice(choice)
-	b, _ := json.Marshal(struct {
-		Version              int
-		Caller, Model        string
-		Mode, Thinking, Tool int
-		Account              int64
-		Tools                []map[string]interface{}
-		ToolMode, ForcedTool string
-	}{1, requestScope, mc.HexID, mc.Mode, mc.thinkWire(), mc.Tool, mc.PinAccountID, tools, mode, forced})
+	return convScopeFields{1, requestScope, mc.HexID, mc.Mode, mc.thinkWire(), mc.Tool, mc.PinAccountID, tools, mode, forced}
+}
+
+// Model/tool policy changes require a fresh upstream conversation because the
+// retained history contains the original tool instructions and model state.
+func convScopeKey(mc ModelConfig, tools []map[string]interface{}, choice interface{}, requestScope string) string {
+	b, _ := json.Marshal(buildConvScopeFields(mc, tools, choice, requestScope))
 	return hashStr(string(b))
 }
 

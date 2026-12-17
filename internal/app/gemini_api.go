@@ -486,16 +486,17 @@ func geminiCandidate(parts []interface{}, finish string) map[string]interface{} 
 // prepareGemini 是 generateContent / streamGenerateContent 共用的前半段：
 // 解析、选模型、收图、拼 prompt。出错时已经写好响应。
 type geminiCall struct {
-	req          *geminiAPIRequest
-	modelName    string
-	modelCfg     ModelConfig
-	messages     []map[string]interface{}
-	tools        []map[string]interface{}
-	toolChoice   interface{}
-	images       []pendingUpload
-	prompt       string
-	latest       string
-	requestScope string
+	req                *geminiAPIRequest
+	modelName          string
+	modelCfg           ModelConfig
+	messages           []map[string]interface{}
+	tools              []map[string]interface{}
+	toolChoice         interface{}
+	images             []pendingUpload
+	prompt             string
+	latest             string
+	requestScope       string
+	requestScopeDetail string
 }
 
 func prepareGemini(w http.ResponseWriter, r *http.Request, model string) (*geminiCall, bool) {
@@ -528,16 +529,17 @@ func prepareGemini(w http.ResponseWriter, r *http.Request, model string) (*gemin
 		writeGeminiError(w, 400, "contents is empty")
 		return nil, false
 	}
+	requestScope, requestScopeDetail := conversationRequestScopeDetail(r, "", "")
 	return &geminiCall{req: req, modelName: modelName, modelCfg: modelCfg, messages: messages,
 		tools: tools, toolChoice: toolChoice, images: images, prompt: prompt, latest: latest,
-		requestScope: conversationRequestScope(r, "", "")}, true
+		requestScope: requestScope, requestScopeDetail: requestScopeDetail}, true
 }
 
 // run 调上游；多轮开关的分流跟 /v1/chat/completions 一致。
 func (g *geminiCall) run(onDelta, onReasoning func(string)) (string, []ToolCall, *StreamResult, error) {
 	if rtCfg().MultiTurn {
 		return callGeminiConv(g.messages, g.modelCfg, g.tools, g.toolChoice, onDelta, onReasoning,
-			conversationOptions{requestScope: g.requestScope, normalizeToolIDs: true})
+			conversationOptions{requestScope: g.requestScope, requestScopeDetail: g.requestScopeDetail, normalizeToolIDs: true})
 	}
 	return callGemini(g.prompt, g.latest, g.modelCfg, g.tools, g.images, onDelta, onReasoning)
 }
