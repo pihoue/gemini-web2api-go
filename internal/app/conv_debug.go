@@ -159,9 +159,11 @@ func convDebugMiss(messages []map[string]interface{}, scope string, opt conversa
 		return
 	}
 	best := &ring[bestIdx]
-	sameRequestScope := best.Fields.Caller == inFields.Caller
-	if bestCP == 0 && best.Scope != scope && !sameRequestScope {
-		return // 毫不相干的新对话，不打日志
+	// 与最近任何会话都没有共同消息前缀 = 毫不相干的新对话（如客户端自动生成标题的
+	// 小请求、新开会话首轮），不打日志。同 API Key/路径下 requestScope 必然相同，
+	// 不能拿它当「有关联」的依据。
+	if bestCP == 0 {
+		return
 	}
 	// 只有 system 提示相同、第一条用户消息就不同：普通的新开对话，不刷日志。
 	if bestCP == 1 && len(best.Messages) > 1 && len(incoming) > 1 &&
