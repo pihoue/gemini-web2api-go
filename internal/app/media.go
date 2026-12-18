@@ -332,7 +332,6 @@ func fetchImageArtifacts(raw, cid, cookie, sapisid, xsrf, proxyURL, defaultMime 
 	return arts, nil
 }
 
-
 // 动图（GIF，2026-12-15 借来的 Ultra 号实测）：生图请求（inner[49]=14）里说「做个动图 / GIF」时，
 // 上游不出静态图，改走视频那条异步链路。生成响应只有一个受理帧
 // {"7":["正在生成GIF，这可能需要几分钟时间…",["video_generation",…]]}，没有正文；成品要轮询
@@ -937,11 +936,23 @@ func appendArtifactMarkdown(text string, arts []MediaArtifact) string {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		dataURL := "data:" + a.Mime + ";base64," + base64.StdEncoding.EncodeToString(a.Data)
+		// 优先落盘成短 URL（本机 /artifacts 端点）：超长 base64 data URL 既无法在
+		// 聊天界面显示，又会被客户端回传成几 MB 的 prompt 把上游撑爆。极少数写盘
+		// 失败才退回 data URL。
+		ref, err := saveArtifact(a.Data, a.Mime)
+		if err != nil {
+			dataURL := "data:" + a.Mime + ";base64," + base64.StdEncoding.EncodeToString(a.Data)
+			if strings.HasPrefix(a.Mime, "image/") {
+				b.WriteString("![image](" + dataURL + ")")
+			} else {
+				b.WriteString("[audio](" + dataURL + ")")
+			}
+			continue
+		}
 		if strings.HasPrefix(a.Mime, "image/") {
-			b.WriteString("![image](" + dataURL + ")")
+			b.WriteString("![image](" + ref + ")")
 		} else {
-			b.WriteString("[audio](" + dataURL + ")")
+			b.WriteString("[audio](" + ref + ")")
 		}
 	}
 	return b.String()

@@ -78,7 +78,7 @@ func Run() {
 
 	// boot DB and load proxy pool
 	getDB()
-	loadConvState()      // 恢复上次落盘的 multi_turn 会话续接状态
+	loadConvState()     // 恢复上次落盘的 multi_turn 会话续接状态
 	initRuntimeConfig() // 面板改过的运行时配置盖在启动配置之上
 	loadProxies()
 	seedProxiesFromConfig() // --proxy / 遗留静态代理并进代理池
@@ -129,6 +129,8 @@ func Run() {
 	// MCP over HTTP（Streamable HTTP）：跟 OpenAI 接口同进程同端口，暴露 web_search。
 	// 用同一把 API key 鉴权，客户端配 Authorization: Bearer <key> 连这个 URL。
 	mux.HandleFunc("/mcp", requireAPIKey(handleMCPHTTP))
+	// 模型生成的图片/音频等媒体产物：短 URL 给聊天客户端 <img> 加载（不走 API Key）。
+	mux.HandleFunc("/artifacts/", handleArtifact)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			handleRoot(w, r)

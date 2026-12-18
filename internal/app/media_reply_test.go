@@ -31,10 +31,10 @@ func TestMediaReplyImage(t *testing.T) {
 		t.Fatal("没图没正文应报错")
 	}
 
-	// 正常出图 → 正文后附 data URL
+	// 正常出图 → 正文后附 artifacts 短 URL（本机 /artifacts 端点）
 	got, err = mediaReply(img, "", &StreamResult{Raw: started, Artifacts: []MediaArtifact{{Mime: "image/png", Data: []byte{1, 2, 3}}}})
-	if err != nil || !strings.Contains(got, "data:image/png;base64,") {
-		t.Fatalf("正常出图应附 data URL: got %q err %v", got, err)
+	if err != nil || !strings.Contains(got, "![image](http://127.0.0.1:8083/artifacts/") {
+		t.Fatalf("正常出图应附 artifacts URL: got %q err %v", got, err)
 	}
 }
 

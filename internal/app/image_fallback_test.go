@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,7 +63,7 @@ func TestImageFallbackAfterFailureReply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fallback should succeed: %v", err)
 	}
-	if want := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png); !strings.Contains(text, want) {
+	if !strings.Contains(text, "![image](http://127.0.0.1:8083/artifacts/") || !strings.Contains(text, ".png)") {
 		t.Fatalf("image not in reply: %q", text)
 	}
 	if tcs != nil || res.UpstreamModel != "Nano Banana 2.1" {

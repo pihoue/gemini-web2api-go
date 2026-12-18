@@ -506,7 +506,7 @@ func TestCallGeminiConvAppendsUnrequestedMedia(t *testing.T) {
 	})
 	text, _, _, err := callGeminiConv([]map[string]interface{}{{"role": "user", "content": "draw a cat"}},
 		Models["gemini-3.5-flash-lite"], nil, nil, nil, nil)
-	if err != nil || !strings.Contains(text, "Here is your image.") || !strings.Contains(text, "![image](data:image/png;base64,cG5n)") {
+	if err != nil || !strings.Contains(text, "Here is your image.") || !strings.Contains(text, "![image](http://127.0.0.1:8083/artifacts/") {
 		t.Fatalf("应返回正文加图片，得到 text=%q err=%v", text, err)
 	}
 }

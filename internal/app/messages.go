@@ -69,6 +69,14 @@ func latestUserMessage(messages []map[string]interface{}) string {
 
 func buildPrompt(messages []map[string]interface{}, tools []map[string]interface{},
 	toolChoice interface{}) string {
+	// 正常情况下图片/音视频走二进制附件或 artifacts 短 URL；若仍出现超大文本消息，
+	// 打一行形状日志（角色/长度/开头片段），方便定位是不是客户端把 base64 塞进了文本。
+	for _, m := range messages {
+		if s := contentToString(m["content"]); len(s) > 200000 {
+			logf("[msg] 超大文本消息 role=%s contentLen=%d preview=%q",
+				getStr(m, "role"), len(s), truncate(s, 160))
+		}
+	}
 	var parts []string
 
 	toolsInjected := false
@@ -208,9 +216,10 @@ func buildPrompt(messages []map[string]interface{}, tools []map[string]interface
 }
 
 func contentToString(content interface{}) string {
+	var out string
 	switch v := content.(type) {
 	case string:
-		return v
+		out = v
 	case []interface{}:
 		var bits []string
 		for _, c := range v {
@@ -218,15 +227,19 @@ func contentToString(content interface{}) string {
 			if !ok {
 				continue
 			}
-			t := getStr(cm, "type")
-			if t == "text" || t == "input_text" {
+			typ := getStr(cm, "type")
+			if typ == "text" || typ == "input_text" {
 				bits = append(bits, getStr(cm, "text"))
 			}
 		}
-		return strings.Join(bits, " ")
+		out = strings.Join(bits, " ")
 	default:
 		return ""
 	}
+	// 文本里夹带的 base64 data URL（旧版媒体回复、前端粘贴的 data URL 等）一律压成
+	// 短占位再进 prompt/历史指纹：否则几 MB 的 base64 会被当正文发给上游，超过
+	// 上游可接受体量直接 502 "Request contains an invalid argument"。
+	return stripDataURLs(out)
 }
 
 func getStr(m map[string]interface{}, k string) string {
